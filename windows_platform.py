@@ -8,6 +8,11 @@ from ctypes import wintypes
 import mss
 from PIL import Image
 
+# Full 1440p keeps editor-sized code legible; JPEG of a native-size frame skips the resize cost.
+MAX_SCREENSHOT_WIDTH = 2560
+JPEG_QUALITY = 85
+FAST_SCREENSHOT_BYTES = 600_000
+
 user32 = ctypes.WinDLL('user32', use_last_error=True)
 try:
     user32.SetProcessDpiAwarenessContext.argtypes = [ctypes.c_void_p]
@@ -67,15 +72,14 @@ def capture_screenshot(display_id=None, fast=False):
     with mss.mss() as capture:
         shot = capture.grab(display['region'])
         picture = Image.frombytes('RGB', shot.size, shot.bgra, 'raw', 'BGRX')
-    if fast:
-        picture.thumbnail((1280, 1280), Image.Resampling.BILINEAR)
-    elif picture.width > 1280:
-        picture = picture.resize((1280, max(1, round(picture.height * 1280 / picture.width))), Image.Resampling.LANCZOS)
+    if picture.width > MAX_SCREENSHOT_WIDTH:
+        picture = picture.resize((MAX_SCREENSHOT_WIDTH, max(1, round(picture.height * MAX_SCREENSHOT_WIDTH / picture.width))),
+                                 Image.Resampling.BILINEAR if fast else Image.Resampling.LANCZOS)
     while True:
         output = io.BytesIO()
-        picture.save(output, 'JPEG', quality=60 if fast else 70, optimize=not fast)
+        picture.save(output, 'JPEG', quality=JPEG_QUALITY)
         data = output.getvalue()
-        if not fast or len(data) <= 100_000 or picture.width <= 320:
+        if not fast or len(data) <= FAST_SCREENSHOT_BYTES or picture.width <= 1280:
             return data
         picture = picture.resize((max(1, picture.width * 4 // 5), max(1, picture.height * 4 // 5)),
                                  Image.Resampling.BILINEAR)

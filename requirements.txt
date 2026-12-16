@@ -1,11 +1,13 @@
-google-genai
+# Tested with 2.33; 3.x no longer installs httpx, which the app imports directly.
+google-genai>=2.33,<3
+httpx>=0.28,<1
 pyaudio; sys_platform == 'darwin'
 PyAudioWPatch>=0.2.12.7; sys_platform == 'win32'
 audioop-lts; sys_platform == 'win32' and python_version >= '3.13'
-pypdf>=5; sys_platform == 'win32'
+pypdf>=5,<7; sys_platform == 'win32'
 tzdata; sys_platform == 'win32'
-mss
-Pillow
+mss>=10,<11
+Pillow>=11,<14
 pyobjc-core; sys_platform == 'darwin'
 pyobjc-framework-Cocoa; sys_platform == 'darwin'
 pyobjc-framework-Quartz; sys_platform == 'darwin'

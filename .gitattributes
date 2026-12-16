@@ -1,0 +1,3 @@
+# Windows launchers must reach users (ZIP download) with CRLF line endings.
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
