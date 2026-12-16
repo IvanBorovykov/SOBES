@@ -9,7 +9,9 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 TEXT_TYPES = {'.txt', '.md', '.csv', '.json', '.yaml', '.yml', '.py', '.js', '.ts', '.tsx', '.jsx',
-              '.html', '.css', '.sql', '.log', '.rst'}
+              '.html', '.css', '.sql', '.log', '.rst',
+              '.c', '.h', '.cpp', '.cc', '.cxx', '.hpp', '.hh', '.cs', '.java', '.kt', '.go', '.rs',
+              '.swift', '.php', '.rb', '.sh', '.ps1', '.xml', '.toml', '.ini'}
 SUPPORTED_TYPES = TEXT_TYPES | {'.pdf', '.docx'}
 MAX_FILES = 20
 MAX_CHARS = 300_000
@@ -32,8 +34,13 @@ def folder_paths(directory):
                                 and not (Path(parent) / name).is_symlink())
         for name in sorted(files):
             path = Path(parent) / name
-            if not name.startswith('.') and path.suffix.lower() in SUPPORTED_TYPES and not path.is_symlink():
-                result.append(str(path))
+            if name.startswith('.') or path.suffix.lower() not in SUPPORTED_TYPES or path.is_symlink():
+                continue
+            # Generated dumps (Lighthouse reports, minified bundles) exceed the context alone and
+            # used to make the whole folder fail; pick them as single files if really needed.
+            if path.suffix.lower() in TEXT_TYPES and path.stat().st_size > MAX_CHARS:
+                continue
+            result.append(str(path))
     return result
 
 
@@ -123,7 +130,7 @@ class FileContext:
                     elif element.tag in {'{' + namespace['w'] + '}br', '{' + namespace['w'] + '}cr'}:
                         pieces.append('\n')
                 lines.append(''.join(pieces))
-            content = self._lines('\n'.join(lines))
+            content = self._lines('\n'.join(lines), path.name)
         else:
             data = path.read_bytes()
             try:
@@ -132,7 +139,7 @@ class FileContext:
                 text = data.decode('utf-16') if data.startswith((b'\xff\xfe', b'\xfe\xff')) else data.decode('cp1251')
             if '\x00' in text:
                 raise ValueError(f'Это не текстовый файл: {path.name}.')
-            content = self._lines(text)
+            content = self._lines(text, path.name)
         if not content:
             raise ValueError(f'Нет извлекаемого текста: {path.name}. Для скана PDF сначала нужен OCR.')
         after = path.stat()
@@ -146,9 +153,10 @@ class FileContext:
         return content
 
     @staticmethod
-    def _lines(text):
+    def _lines(text, name='файле'):
         if len(text) > MAX_CHARS:
-            raise ValueError('Слишком много текста в одном файле. Выберите меньший фрагмент.')
+            raise ValueError(f'Слишком много текста в {name} ({len(text):,} символов, лимит {MAX_CHARS:,}). '
+                             'Уберите этот файл из выбора.')
         if not text.strip():
             return []
         # Match editor lines: CRLF/CR/LF only; Unicode separators belong to the code.

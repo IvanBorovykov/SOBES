@@ -14,7 +14,7 @@ class TranscriptionTests(unittest.TestCase):
     def engine(self):
         e=LiveTranscription.__new__(LiveTranscription)
         e._segments=deque(maxlen=200);e._pending=None;e._condition=threading.Condition()
-        e._pcm_pending=bytearray();e._pcm_started=0
+        e._pcm_pending=bytearray();e._pcm_started=0;e._turn_speech=True
         e._interim='';e._interim_at=0
         e.metrics={'audio_packets':0,'pcm_bytes':0,'max_queue_ms':0}
         e._channel=TranscriptionChannel();e._channel.hint=Hint(ready=True)
@@ -37,13 +37,78 @@ class TranscriptionTests(unittest.TestCase):
         e._receive_message(e._channel,self.message('later speech',True))
         self.assertNotIn('later speech',t.text)
 
-    def test_silent_turn_completes_without_reusing_previous_question(self):
+    def test_silent_turn_reports_unrecognised_question(self):
         for internal in (False,True):
-            e=self.engine();e._segments.append((time.monotonic(),'previous question'))
+            e=self.engine()
             t=e._pending=Finalize(time.monotonic(),8,sent=True,internal=internal)
             e._receive_message(e._channel,self.message(done=True))
             self.assertTrue(t.event.is_set());self.assertEqual(t.text,'')
             self.assertEqual(bool(t.error),not internal)
+
+    def test_answered_question_is_never_returned_again(self):
+        e=self.engine()
+        t=e._pending=Finalize(time.monotonic(),8,sent=True)
+        e._receive_message(e._channel,self.message('first question',True))
+        self.assertEqual(t.text,'first question');self.assertFalse(e._segments)
+        e._turn_speech=False
+        with self.assertRaises(ConnectionError):e.question(8,lambda:False)
+
+    def test_question_already_final_after_automatic_boundary_returns_without_server(self):
+        e=self.engine();e._turn_speech=False
+        e._segments.append((time.monotonic(),'What is a mutex?'))
+        self.assertEqual(e.question(8,lambda:False),'What is a mutex?')
+        self.assertTrue(e._channel.audio.empty());self.assertIsNone(e._pending)
+
+    def test_question_waits_for_automatic_boundary_instead_of_failing(self):
+        e=self.engine();e._turn_speech=False
+        internal=e._pending=Finalize(time.monotonic(),60,sent=True,internal=True)
+        def finish():
+            time.sleep(.1);e._receive_message(e._channel,self.message('Explain GIL',True))
+        threading.Thread(target=finish).start()
+        self.assertEqual(e.question(8,lambda:False),'Explain GIL')
+        self.assertTrue(internal.event.is_set())
+
+    def test_quiet_noise_is_not_speech_but_voice_is(self):
+        import array,math
+        noise=array.array('h',[200,-200]*160).tobytes()
+        voice=array.array('h',[int(3000*math.sin(i/5)) for i in range(320)]).tobytes()
+        self.assertFalse(LiveTranscription._is_speech(noise))
+        self.assertFalse(LiveTranscription._is_speech(bytes(640)))
+        self.assertTrue(LiveTranscription._is_speech(voice))
+
+    def test_idle_capture_sends_silence_to_keep_the_turn_open(self):
+        async def run():
+            e=self.engine();sent=[]
+            class Session:
+                async def send_realtime_input(self,**kwargs):sent.append(kwargs)
+            task=asyncio.create_task(e._sender(e._channel,Session(),0))
+            try:
+                await asyncio.sleep(.35)
+            finally:
+                task.cancel();await asyncio.gather(task,return_exceptions=True)
+            audio=[item['audio'].data for item in sent if 'audio' in item]
+            self.assertGreaterEqual(len(audio),2)
+            self.assertTrue(all(not any(data) for data in audio))
+        asyncio.run(run())
+
+    def test_noise_only_turn_never_requests_an_automatic_boundary(self):
+        import live_transcription as lt
+        async def run():
+            e=self.engine();sent=[]
+            class Session:
+                async def send_realtime_input(self,**kwargs):sent.append(kwargs)
+            old=lt.INTERNAL_TURN_SECONDS;lt.INTERNAL_TURN_SECONDS=0
+            noise=b'\x10\x00'*1600
+            for _ in range(5):e._channel.audio.put((time.monotonic(),noise))
+            task=asyncio.create_task(e._sender(e._channel,Session(),0))
+            try:
+                await asyncio.sleep(.2)
+            finally:
+                lt.INTERNAL_TURN_SECONDS=old
+                task.cancel();await asyncio.gather(task,return_exceptions=True)
+            self.assertIsNone(e._pending)
+            self.assertFalse(any('activity_end' in item for item in sent))
+        asyncio.run(run())
 
     def test_question_places_barrier_after_existing_pcm_and_returns_frozen_text(self):
         e=self.engine();e._channel.audio.put((time.monotonic(),b'earlier pcm'))

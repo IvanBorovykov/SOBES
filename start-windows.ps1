@@ -1,4 +1,4 @@
-param([switch]$CheckOnly)
+﻿param([switch]$CheckOnly)
 
 $ErrorActionPreference = 'Stop'
 $env:PYTHONUTF8 = '1'
@@ -29,8 +29,17 @@ try {
             }
             if ($LASTEXITCODE -eq 0 -and $candidate) { $basePython = [string]$candidate }
         }
+        if (-not $basePython -and (Get-Command winget -ErrorAction SilentlyContinue)) {
+            Write-Host 'Python не найден. Устанавливаю Python 3.12 (один раз, 1-3 минуты)...' -ForegroundColor Cyan
+            & winget install --exact --id Python.Python.3.12 --scope user --silent --accept-package-agreements --accept-source-agreements
+            foreach ($candidate in @(
+                    (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python312\python.exe'),
+                    (Join-Path $env:ProgramFiles 'Python312\python.exe'))) {
+                if (Test-Path -LiteralPath $candidate) { $basePython = $candidate; break }
+            }
+        }
         if (-not $basePython) {
-            throw 'Install 64-bit Python 3.11, 3.12 or 3.13 from python.org, including Tcl/Tk and the Python launcher.'
+            throw 'Установите 64-битный Python 3.12 с python.org (галочки "Add python.exe to PATH" и "py launcher"), затем снова запустите Запустить.cmd.'
         }
         & $basePython -m venv (Join-Path $PSScriptRoot '.venv')
         if ($LASTEXITCODE -ne 0) { throw 'Could not create the Python virtual environment.' }
@@ -45,11 +54,23 @@ try {
     $requirementsHash = (Get-FileHash -LiteralPath $requirements -Algorithm SHA256).Hash
     $installedHash = if (Test-Path -LiteralPath $stampPath) { (Get-Content -LiteralPath $stampPath -Raw).Trim() } else { '' }
     if ($installedHash -ne $requirementsHash) {
+        Write-Host 'Устанавливаю компоненты программы (только при первом запуске, 1-5 минут)...' -ForegroundColor Cyan
         & $venvPython -m pip install --disable-pip-version-check -r $requirements
         if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed. Check the network and run again.' }
         Set-Content -LiteralPath $stampPath -Value $requirementsHash -Encoding ASCII
     }
     if ($CheckOnly) { exit 0 }
+    try {
+        $shortcut = Join-Path ([Environment]::GetFolderPath('Desktop')) 'SOBES.lnk'
+        if (-not (Test-Path -LiteralPath $shortcut)) {
+            $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
+            $link.TargetPath = Join-Path $PSScriptRoot 'Запустить.cmd'
+            $link.WorkingDirectory = $PSScriptRoot
+            $link.Save()
+        }
+    } catch {
+        # A missing shortcut never blocks the start.
+    }
     & $venvPython -X utf8 (Join-Path $PSScriptRoot 'assistant.py')
     exit $LASTEXITCODE
 } catch {

@@ -43,7 +43,7 @@ class CaptureSelectionTests(unittest.TestCase):
                 patch.object(assistant.subprocess, "run", side_effect=capture):
             result = assistant.capture_screenshot(3, fast=True)
         self.assertTrue(result.startswith(b"\xff\xd8"))
-        self.assertLessEqual(len(result), 100_000)
+        self.assertLessEqual(len(result), assistant.FAST_SCREENSHOT_BYTES)
 
     def test_disconnected_monitor_does_not_capture_another_screen(self):
         with patch.object(assistant.mss, "mss") as capture:

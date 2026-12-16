@@ -7,8 +7,10 @@ if sys.platform != 'win32':
     raise unittest.SkipTest('Windows platform APIs')
 
 import array
+import audioop
 import ctypes
 import io
+import math
 import tempfile
 import threading
 from pathlib import Path
@@ -76,6 +78,15 @@ class AudioTests(unittest.TestCase):
                          for frame in converter.feed(source[start:start + 882]))
         self.assertEqual(split, whole)
         self.assertEqual(len(whole), 32000)
+
+    def test_downsampling_filters_frequencies_that_would_alias_into_speech(self):
+        def tone(frequency):
+            return array.array('h', (int(8000 * math.sin(2 * math.pi * frequency * index / 48000))
+                                     for index in range(48000))).tobytes()
+        speech = audioop.rms(b''.join(PcmConverter(48000, 1).feed(tone(1000))), 2)
+        alias = audioop.rms(b''.join(PcmConverter(48000, 1).feed(tone(12000))), 2)
+        self.assertGreater(speech, 5000)
+        self.assertLess(alias, 100)
 
     def test_multichannel_mix_includes_last_channel(self):
         source = array.array('h', [0, 0, 0, 0, 0, 12000] * 320).tobytes()
